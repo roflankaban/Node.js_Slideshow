@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Slideshow 1</title>
+    <link rel="stylesheet" href="/style.css">
+    <link id="dynamic-favicon" rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+
+    <div id="triptych-container">
+        <div class="triptych-part side" id="part-side1">
+            <img id="img-side1" alt="" style="display: none;" />
+            <canvas id="vid-side1" style="display: none;"></canvas>
+        </div>
+        
+        <div class="triptych-part main" id="part-main">
+            <img id="slideshow-image" alt="" style="display: none;" />
+            <video id="slideshow-video" playsinline style="display: none;"></video>
+        </div>
+        
+        <div class="triptych-part side" id="part-side2">
+            <img id="img-side2" alt="" style="display: none;" />
+            <canvas id="vid-side2" style="display: none;"></canvas>
+        </div>
+    </div>
+
+    <div id="overlay"></div>
+
+    <div id="sound-unlock-toast" role="button" tabindex="0" aria-label="Enable sound">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+        <span>Audio blocked — click anywhere for sound</span>
+    </div>
+
+    <div id="duration-container">
+        <div class="glass-panel">
+            <div class="panel-header">Slide Timer</div>
+            <div class="preset-row">
+                <button type="button" class="preset-btn" onclick="setDurationPreset(15, this)">15s</button>
+                <button type="button" class="preset-btn" onclick="setDurationPreset(30, this)">30s</button>
+                <button type="button" class="preset-btn" onclick="setDurationPreset(60, this)">60s</button>
+            </div>
+            <form id="duration-form" class="panel-row">
+                <input type="number" id="duration-input" name="duration" min="1" placeholder="sec" required>
+                <button type="submit" class="btn-accent">Set</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="delete-container">
+        <div class="glass-panel">
+            <div class="panel-header">Delete Current</div>
+            <form id="delete-password-form" class="panel-row">
+                <input type="password" id="password-input" name="password" placeholder="PIN" required>
+                <button type="submit" class="btn-danger">Delete</button>
+            </form>
+            <div id="keyboard" class="compact-keypad">
+                <button type="button" onclick="addToPassword('1')">1</button>
+                <button type="button" onclick="addToPassword('2')">2</button>
+                <button type="button" onclick="addToPassword('3')">3</button>
+                <button type="button" onclick="addToPassword('4')">4</button>
+                <button type="button" onclick="addToPassword('5')">5</button>
+                <button type="button" onclick="addToPassword('6')">6</button>
+                <button type="button" onclick="addToPassword('7')">7</button>
+                <button type="button" onclick="addToPassword('8')">8</button>
+                <button type="button" onclick="addToPassword('9')">9</button>
+                <button type="button" class="key-muted" onclick="clearPassword()">C</button>
+                <button type="button" onclick="addToPassword('0')">0</button>
+                <button type="button" class="key-muted" onclick="deleteLast()">←</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="s1-controls-wrap">
+        <div class="controls-dock">
+            <span id="s1-current" class="time-label">0:00</span>
+            <div id="progress-container">
+                <div class="progress-track">
+                    <div id="progress-bar"></div>
+                </div>
+            </div>
+            <span id="s1-total" class="time-label muted">0:00</span>
+            <button type="button" id="fullscreen-btn" onclick="toggleFullscreen()" aria-label="Toggle fullscreen" title="Fullscreen"></button>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/favicon.js"></script>
+    <script>
+        const socket = io({ query: { room: 'slideshow1' } });
+
+        // --- Elements ---
+        const overlay = document.getElementById('overlay');
+        const deleteForm = document.getElementById('delete-password-form');
+        const passwordInput = document.getElementById('password-input');
+        const durationForm = document.getElementById('duration-form');
+        const durationInput = document.getElementById('duration-input');
+        const container = document.getElementById('triptych-container');
+        const controlsWrap = document.getElementById('s1-controls-wrap');
+        const progressContainer = document.getElementById('progress-container');
+        const progressBar = document.getElementById('progress-bar');
+        const currentLabel = document.getElementById('s1-current');
+        const totalLabel = document.getElementById('s1-total');
+        const soundUnlockToast = document.getElementById('sound-unlock-toast');
+        const fullscreenBtn = document.getElementById('fullscreen-btn');
+        
+        const mainVideo = document.getElementById('slideshow-video');
+        mainVideo.defaultMuted = false;
+        const mainImage = document.getElementById('slideshow-image');
+
+        const allImgElements = document.querySelectorAll('img');
+        const sideCanvases = [document.getElementById('vid-side1'), document.getElementById('vid-side2')];
+        const sideContexts = sideCanvases.map(c => c.getContext('2d'));
+
+        let currentMedia = null;
+        let isTransitioning = false;
+        let pendingData = null; 
+        let lastObjectURL = null;
+        let mediaSessionId = 0;
+        let lastHardSyncAt = 0;
+
+        const imagePreloader = new Image();
+        const videoPreloader = document.createElement('video');
+        videoPreloader.preload = 'metadata';
+
+        imagePreloader.onerror = () => handlePreloadError("Image");
+        videoPreloader.onerror = () => {
+            if (!videoPreloader.getAttribute('src')) return;
+            handlePreloadError("Video");
+        };
+
+        socket.on('new_media', (data) => {
+            console.log("Received URL (S1):", data.url);
+            const normalized = {
+                ...data,
+                startTime: Date.now() - (typeof data.elapsed === 'number' ? data.elapsed : 0)
+            };
+            if (isTransitioning) {
+                pendingData = normalized;
+                return;
+            }
+            startMediaTransition(normalized);
+        });
+
+        function startMediaTransition(data) {
+            isTransitioning = true;
+            currentMedia = data;
+            preloadMedia(data);
+        }
+
+        async function preloadMedia(data) {
+            try {
+                if (data.mediaType === 'video') {
+                    currentMedia.objectURL = null;
+                    videoPreloader.src = data.url;
+                    videoPreloader.onloadedmetadata = () => onPreloadComplete(data);
+                    videoPreloader.load();
+                    return;
+                }
+
+                // Images: full blob download
+                const response = await fetch(data.url);
+                const blob = await response.blob();
+                const objectURL = URL.createObjectURL(blob);
+                currentMedia.objectURL = objectURL;
+                imagePreloader.src = objectURL;
+                imagePreloader.onload = () => onPreloadComplete(data);
+
+            } catch (err) {
+                handlePreloadError(data.mediaType);
+            }
+        }
+
+        function handlePreloadError(type) {
+            console.error(`Error preloading ${type} for S1`);
+            isTransitioning = false; 
+            currentMedia = null;
+            playPendingMedia(); 
+        }
+
+        function onPreloadComplete(data) {
+            if (data.mediaType === 'video' && Number.isFinite(videoPreloader.duration) && videoPreloader.duration > 0) {
+                currentMedia.duration = videoPreloader.duration * 1000; 
+            }
+            overlay.addEventListener('transitionend', onFadeOutComplete, { once: true });
+            overlay.style.opacity = '1';
+        }
+
+        function onFadeInComplete() {
+            if (lastObjectURL) URL.revokeObjectURL(lastObjectURL); 
+            lastObjectURL = currentMedia ? currentMedia.objectURL : null;
+            isTransitioning = false; 
+            playPendingMedia();
+        } 
+
+        let pendingUnmuteFallback = false;
+        function hideSoundUnlockToast() {
+            soundUnlockToast.classList.remove('visible');
+        }
+        function attachAutoplayUnmuteFallback() {
+            soundUnlockToast.classList.add('visible');
+            if (pendingUnmuteFallback) return;
+            pendingUnmuteFallback = true;
+            const tryUnmute = () => {
+                pendingUnmuteFallback = false;
+                hideSoundUnlockToast();
+                if (mainVideo && mainVideo.style.display !== 'none') {
+                    mainVideo.defaultMuted = false;
+                    mainVideo.muted = false;
+                    mainVideo.volume = 1.0;
+                    if (mainVideo.paused) {
+                        mainVideo.play().catch(() => {});
+                    }
+                }
+                document.removeEventListener('click', tryUnmute, true);
+                document.removeEventListener('pointerdown', tryUnmute, true);
+                document.removeEventListener('touchstart', tryUnmute, true);
+                document.removeEventListener('keydown', tryUnmute, true);
+            };
+            document.addEventListener('click', tryUnmute, true);
+            document.addEventListener('pointerdown', tryUnmute, true);
+            document.addEventListener('touchstart', tryUnmute, true);
+            document.addEventListener('keydown', tryUnmute, true);
+        }
+
+        function isCurrentShort() {
+            if (!currentMedia) return false;
+            return typeof currentMedia.isShort === 'boolean'
+                ? currentMedia.isShort
+                : (currentMedia.duration < (currentMedia.effectiveDuration - 100));
+        }
+
+        function getEffectiveVideoDurationSec() {
+            if (Number.isFinite(mainVideo.duration) && mainVideo.duration > 0) {
+                return mainVideo.duration;
+            }
+            if (currentMedia && Number.isFinite(currentMedia.duration) && currentMedia.duration > 0) {
+                return currentMedia.duration / 1000.0;
+            }
+            return 0;
+        }
+
+        function getExpectedVideoTimeSec() {
+            if (!currentMedia || !currentMedia.startTime) return 0;
+            const elapsedSec = Math.max(0, (Date.now() - currentMedia.startTime) / 1000.0);
+            const durationSec = getEffectiveVideoDurationSec();
+            if (isCurrentShort() && durationSec > 0) {
+                return ((elapsedSec % durationSec) + durationSec) % durationSec;
+            }
+            if (durationSec > 0) {
+                return Math.max(0, Math.min(elapsedSec, Math.max(0, durationSec - 0.05)));
+            }
+            return elapsedSec;
+        }
+
+        function computeVideoDriftSec(actualSec, expectedSec) {
+            let drift = actualSec - expectedSec;
+            const durationSec = getEffectiveVideoDurationSec();
+            if (isCurrentShort() && durationSec > 0) {
+                if (drift > durationSec / 2) drift -= durationSec;
+                if (drift < -durationSec / 2) drift += durationSec;
+            }
+            return drift;
+        }
+
+        function drawSideCanvases() {
+            if (!mainVideo || mainVideo.style.display === 'none' || mainVideo.readyState < 2) return;
+            const vw = mainVideo.videoWidth;
+            const vh = mainVideo.videoHeight;
+            if (!vw || !vh) return;
+
+            const maxDim = 240;
+            const scale = Math.min(1, maxDim / Math.max(vw, vh));
+            const targetW = Math.max(1, Math.round(vw * scale));
+            const targetH = Math.max(1, Math.round(vh * scale));
+
+            for (let i = 0; i < sideCanvases.length; i++) {
+                const canvas = sideCanvases[i];
+                const ctx = sideContexts[i];
+                if (!ctx) continue;
+                if (canvas.width !== targetW || canvas.height !== targetH) {
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                }
+                ctx.drawImage(mainVideo, 0, 0, targetW, targetH);
+            }
+        }
+
+        function playMainVideo() {
+            if (!mainVideo || mainVideo.style.display === 'none') return;
+            mainVideo.play().catch(e => {
+                if (e && e.name === 'NotAllowedError') {
+                    console.warn("S1 autoplay with sound blocked, muting until interaction:", e);
+                    mainVideo.muted = true;
+                    attachAutoplayUnmuteFallback();
+                    mainVideo.play().catch(err => console.warn("S1 sync fail:", err));
+                } else {
+                    console.warn("S1 playback notice:", e);
+                }
+            });
+        }
+
+        function seekVideoToExpected() {
+            if (!currentMedia || currentMedia.mediaType !== 'video') return;
+            const sessionId = mediaSessionId;
+            mainVideo.playbackRate = 1.0;
+
+            const applySeek = () => {
+                if (sessionId !== mediaSessionId || !currentMedia) return;
+                const target = getExpectedVideoTimeSec();
+                if (Number.isFinite(target)) {
+                    mainVideo.currentTime = target;
+                    lastHardSyncAt = Date.now();
+                }
+            };
+
+            if (mainVideo.readyState >= 1) {
+                applySeek();
+            } else {
+                mainVideo.addEventListener('loadedmetadata', applySeek, { once: true });
+            }
+        }
+
+        mainVideo.addEventListener('loadeddata', () => {
+            drawSideCanvases();
+            window.updateDynamicFavicon?.(mainVideo, { blurPx: 6, borderColor: 'rgba(192, 132, 252, 0.6)' });
+        });
+        mainVideo.addEventListener('seeked', drawSideCanvases);
+
+        function onFadeOutComplete() {
+            mediaSessionId++;
+            const sessionId = mediaSessionId;
+
+            mainVideo.pause();
+            mainVideo.removeAttribute('src');
+            mainVideo.load();
+            mainVideo.style.display = 'none';
+            mainVideo.playbackRate = 1.0;
+
+            sideCanvases.forEach(c => {
+                c.style.display = 'none';
+            });
+            allImgElements.forEach(img => img.style.display = 'none');
+
+            const mediaUrl = (currentMedia.mediaType === 'video')
+                ? currentMedia.url
+                : (currentMedia.objectURL || currentMedia.url);
+            
+            let fileAR = 1;
+            if (currentMedia.mediaType === 'image') {
+                fileAR = imagePreloader.naturalWidth / imagePreloader.naturalHeight;
+            } else {
+                fileAR = (videoPreloader.videoWidth && videoPreloader.videoHeight)
+                    ? (videoPreloader.videoWidth / videoPreloader.videoHeight)
+                    : 1;
+                videoPreloader.onloadedmetadata = null;
+                videoPreloader.removeAttribute('src');
+                videoPreloader.load();
+            }
+            const screenAR = window.innerWidth / window.innerHeight;
+
+            if (fileAR > screenAR) container.classList.add('vertical-stack');
+            else container.classList.remove('vertical-stack');
+
+            if (currentMedia.mediaType === 'image') {
+                hideSoundUnlockToast();
+                ['img-side1', 'slideshow-image', 'img-side2'].forEach(id => {
+                    const el = document.getElementById(id);
+                    el.src = mediaUrl;
+                    el.style.display = 'block';
+                });
+                window.updateDynamicFavicon?.(imagePreloader, { blurPx: 6, borderColor: 'rgba(192, 132, 252, 0.6)' });
+            } else {
+                sideCanvases.forEach(c => { c.style.display = 'block'; });
+                mainVideo.style.display = 'block';
+                mainVideo.defaultMuted = false;
+                mainVideo.muted = false; // Unmute audio
+                mainVideo.volume = 1.0;  // Full volume (100%)
+                mainVideo.loop = isCurrentShort();
+                mainVideo.src = mediaUrl;
+                mainVideo.load();
+
+                const startSyncedPlayback = () => {
+                    if (sessionId !== mediaSessionId || !currentMedia) return;
+                    // Re-apply audio settings after load() resets defaultMuted state
+                    mainVideo.defaultMuted = false;
+                    mainVideo.muted = false;
+                    mainVideo.volume = 1.0;
+                    const targetTime = getExpectedVideoTimeSec();
+                    if (Number.isFinite(targetTime) && targetTime > 0.05) {
+                        mainVideo.currentTime = targetTime;
+                        lastHardSyncAt = Date.now();
+                    }
+                    playMainVideo();
+                };
+
+                if (mainVideo.readyState >= 1) {
+                    startSyncedPlayback();
+                } else {
+                    mainVideo.addEventListener('loadedmetadata', startSyncedPlayback, { once: true });
+                }
+            }
+
+            overlay.style.opacity = '0';
+            overlay.addEventListener('transitionend', onFadeInComplete, { once: true });
+        }
+
+        function formatTime(ms) {
+            const s = Math.floor(Math.max(0, ms) / 1000);
+            return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+        }
+
+        // --- Progress bar + Side Canvas Mirror ---
+        let lastUpdate = 0;
+        const fpsInterval = 1000 / 15;
+        let lastCanvasUpdate = 0;
+        const canvasFpsInterval = 1000 / 24;
+
+        function updateProgress(now) {
+            requestAnimationFrame(updateProgress);
+
+            if (currentMedia && currentMedia.mediaType === 'video' && !isTransitioning) {
+                const elapsedCanvas = now - lastCanvasUpdate;
+                if (elapsedCanvas >= canvasFpsInterval) {
+                    lastCanvasUpdate = now - (elapsedCanvas % canvasFpsInterval);
+                    drawSideCanvases();
+                }
+            }
+
+            const elapsedFrame = now - lastUpdate;
+            if (elapsedFrame < fpsInterval) return;
+            lastUpdate = now - (elapsedFrame % fpsInterval);
+
+            if (!currentMedia || !currentMedia.startTime || isTransitioning) {
+                progressBar.style.width = '0%';
+                currentLabel.textContent = '0:00';
+                totalLabel.textContent = '0:00';
+            } else {
+                const elapsed = Date.now() - currentMedia.startTime;
+                const total = currentMedia.effectiveDuration;
+                if (total > 0) {
+                    let percent = (elapsed / total) * 100;
+                    percent = Math.min(Math.max(percent, 0), 100);
+                    progressBar.style.width = percent + '%';
+                    currentLabel.textContent = formatTime(Math.min(elapsed, total));
+                    totalLabel.textContent = formatTime(total);
+                }
+            }
+        }
+
+        // --- Seek on progress bar click ---
+        progressContainer.addEventListener('click', (e) => {
+            if (!currentMedia || isTransitioning || !currentMedia.effectiveDuration) return;
+            const rect = progressContainer.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const percentage = clickX / rect.width;
+            const newSeekTime = percentage * currentMedia.effectiveDuration;
+            socket.emit('seek_media', { newTime: newSeekTime, url: currentMedia.url });
+        });
+
+        // --- Time sync ---
+        socket.on('sync_time', (data) => {
+            if (!currentMedia) return;
+            if (data.url && data.url !== currentMedia.url) return;
+            currentMedia.startTime = (typeof data.elapsed === 'number')
+                ? (Date.now() - data.elapsed)
+                : data.startTime;
+            if (currentMedia.mediaType === 'video' && !isTransitioning) {
+                seekVideoToExpected();
+                if (mainVideo.paused) {
+                    playMainVideo();
+                }
+            }
+        });
+
+        // --- Continuous drift correction ---
+        setInterval(() => {
+            if (!currentMedia || currentMedia.mediaType !== 'video' || isTransitioning) return;
+            if (mainVideo.paused || mainVideo.seeking || mainVideo.readyState < 3) return;
+
+            const expectedSec = getExpectedVideoTimeSec();
+            if (!Number.isFinite(expectedSec)) return;
+            const drift = computeVideoDriftSec(mainVideo.currentTime, expectedSec);
+
+            if (Math.abs(drift) > 0.85 && (Date.now() - lastHardSyncAt > 1500)) {
+                mainVideo.currentTime = expectedSec;
+                mainVideo.playbackRate = 1.0;
+                lastHardSyncAt = Date.now();
+            } else if (Math.abs(drift) > 0.15) {
+                mainVideo.playbackRate = drift > 0 ? 0.94 : 1.06;
+            } else if (Math.abs(drift) < 0.06 && mainVideo.playbackRate !== 1.0) {
+                mainVideo.playbackRate = 1.0;
+            }
+        }, 500);
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && currentMedia && currentMedia.mediaType === 'video' && !isTransitioning) {
+                seekVideoToExpected();
+                if (mainVideo.paused) {
+                    playMainVideo();
+                }
+            }
+        });
+
+        // --- Video ended ---
+        mainVideo.addEventListener('ended', () => {
+            if (!currentMedia) return;
+            console.log("Video finished. Requesting next...");
+            socket.emit('media_finished', { url: currentMedia.url });
+        });
+
+        function playPendingMedia() {
+            if (pendingData && !isTransitioning) {
+                const d = pendingData; 
+                pendingData = null; 
+                startMediaTransition(d); 
+            }
+        }
+        
+        const handleMediaError = (e) => {
+            if (!e.target.src || e.target.src === window.location.href) return;
+            console.error("Media error, skipping to next...");
+            overlay.style.opacity = '0';
+            isTransitioning = false; 
+            socket.emit('media_finished', { url: currentMedia ? currentMedia.url : null, isError: true }); 
+            playPendingMedia(); 
+        };
+        
+        allImgElements.forEach(img => img.onerror = handleMediaError);
+        mainVideo.onerror = handleMediaError;
+
+        // --- Forms ---
+        deleteForm.addEventListener('submit', (e) => {
+            e.preventDefault(); 
+            if (currentMedia) socket.emit('verify_delete', { imageUrl: currentMedia.url, password: passwordInput.value });
+            passwordInput.value = ''; 
+        });
+
+        durationForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const seconds = parseInt(durationInput.value, 10);
+            if (!isNaN(seconds) && seconds > 0) socket.emit('set_duration', seconds * 1000);
+            durationInput.value = '';
+        });
+
+        function setDurationPreset(seconds, btn) {
+            socket.emit('set_duration', seconds * 1000);
+            document.querySelectorAll('#duration-container .preset-btn').forEach(b => b.classList.remove('active'));
+            if (btn) btn.classList.add('active');
+        }
+
+        function addToPassword(n) { passwordInput.value += n; }
+        function clearPassword() { passwordInput.value = ''; }
+        function deleteLast() { passwordInput.value = passwordInput.value.slice(0, -1); }
+
+        // --- Rotation handling ---
+        window.addEventListener('resize', () => {
+            setTimeout(() => {
+                if (!currentMedia) return;
+                const fileAR = currentMedia.mediaType === 'image'
+                    ? (imagePreloader.naturalWidth / imagePreloader.naturalHeight)
+                    : (mainVideo.videoWidth && mainVideo.videoHeight ? (mainVideo.videoWidth / mainVideo.videoHeight) : 1);
+                const screenAR = window.innerWidth / window.innerHeight;
+                if (fileAR > screenAR) container.classList.add('vertical-stack');
+                else container.classList.remove('vertical-stack');
+            }, 100);
+        });
+
+        // --- Double tap seek ---
+        let lastTap = { time: 0, side: null };
+        const DOUBLE_TAP_DELAY = 300;
+        const SEEK_AMOUNT = 10000;
+
+        document.addEventListener('touchend', (e) => {
+            if (e.target.closest('#delete-container, #duration-container, #s1-controls-wrap, #sound-unlock-toast')) return;
+            if (!currentMedia || currentMedia.mediaType !== 'video' || isTransitioning) return;
+
+            const x = e.changedTouches[0].clientX;
+            const side = x < window.innerWidth / 2 ? 'left' : 'right';
+            const now = Date.now();
+
+            if (now - lastTap.time < DOUBLE_TAP_DELAY && lastTap.side === side) {
+                const elapsed = Date.now() - currentMedia.startTime;
+                let newTime;
+                if (side === 'left') {
+                    newTime = Math.max(0, elapsed - SEEK_AMOUNT);
+                } else {
+                    newTime = Math.min(currentMedia.effectiveDuration, elapsed + SEEK_AMOUNT);
+                }
+
+                socket.emit('seek_media', { newTime, url: currentMedia.url });
+                showSeekFeedback(side);
+                lastTap = { time: 0, side: null };
+            } else {
+                lastTap = { time: now, side };
+            }
+        });
+
+        function showSeekFeedback(side) {
+            const el = document.createElement('div');
+            el.className = 'seek-feedback';
+            el.textContent = side === 'left' ? '« 10s' : '10s »';
+            el.style.left = side === 'left' ? '15%' : '65%';
+            document.body.appendChild(el);
+            setTimeout(() => el.remove(), 600);
+        }
+
+        // --- Fullscreen ---
+        const ENTER_FS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>';
+        const EXIT_FS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>';
+
+        function updateFullscreenIcon() {
+            fullscreenBtn.innerHTML = document.fullscreenElement ? EXIT_FS_SVG : ENTER_FS_SVG;
+        }
+        updateFullscreenIcon();
+
+        function toggleFullscreen() {
+            const el = document.documentElement;
+            if (!document.fullscreenElement) {
+                const req = el.requestFullscreen?.() || el.webkitRequestFullscreen?.();
+                if (req) req.catch?.(() => {});
+            } else {
+                const exit = document.exitFullscreen?.() || document.webkitExitFullscreen?.();
+                if (exit) exit.catch?.(() => {});
+            }
+        }
+
+        document.addEventListener('fullscreenchange', updateFullscreenIcon);
+        document.addEventListener('webkitfullscreenchange', updateFullscreenIcon);
+
+        // --- Hover & touch visibility for Room 1 bottom control bar ---
+        let hideTimeout;
+        let isHoveringControls = false;
+
+        function showControlsTemporarily() {
+            controlsWrap.classList.add('visible');
+            clearTimeout(hideTimeout);
+            hideTimeout = setTimeout(() => {
+                if (!isHoveringControls) controlsWrap.classList.remove('visible');
+            }, 2000);
+        }
+
+        controlsWrap.addEventListener('pointerenter', (e) => {
+            if (e.pointerType === 'mouse') {
+                isHoveringControls = true;
+                clearTimeout(hideTimeout);
+                controlsWrap.classList.add('hovered');
+            }
+        });
+
+        controlsWrap.addEventListener('pointerleave', (e) => {
+            if (e.pointerType === 'mouse') {
+                isHoveringControls = false;
+                controlsWrap.classList.remove('hovered');
+            }
+        });
+
+        document.addEventListener('touchstart', (e) => {
+            if (e.target.closest('#delete-container, #duration-container')) return;
+            showControlsTemporarily();
+        });
+
+        requestAnimationFrame(updateProgress);
+    </script>
+</body>
+</html>

@@ -1,0 +1,746 @@
+:root {
+    --glass-bg: rgba(14, 14, 22, 0.72);
+    --glass-bg-strong: rgba(18, 18, 28, 0.86);
+    --glass-border: rgba(255, 255, 255, 0.13);
+    --glass-highlight: rgba(255, 255, 255, 0.08);
+    --glass-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    --accent: #ff2e63;
+    --accent-hover: #ff4777;
+    --accent-glow: rgba(255, 46, 99, 0.45);
+    --danger: #e53955;
+    --danger-hover: #ff4d6a;
+    --text-primary: #f5f6fa;
+    --text-muted: rgba(245, 246, 250, 0.58);
+    --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    height: 100%;
+    background: #050508;
+    font-family: var(--font-sans);
+    color: var(--text-primary);
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #050508;
+    min-height: 100%;
+    min-height: 100dvh;
+}
+
+/* =========================================================
+   LOGIN PAGE — Blurred Room 1 Slideshow + Glass Card
+   ========================================================= */
+#login-bg-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    overflow: hidden;
+    background: radial-gradient(circle at 25% 25%, #1c1228 0%, #090910 55%, #040407 100%);
+}
+
+.login-bg-slide {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 1s ease;
+    pointer-events: none;
+}
+
+.login-bg-slide.active {
+    opacity: 1;
+}
+
+#login-bg-vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background:
+        radial-gradient(circle at center, rgba(6, 6, 12, 0.36) 0%, rgba(3, 3, 8, 0.78) 100%),
+        linear-gradient(180deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.45) 100%);
+    pointer-events: none;
+}
+
+#login-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+#login-card {
+    width: 100%;
+    max-width: 340px;
+    padding: 20px;
+    border-radius: 22px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(26px) saturate(140%);
+    -webkit-backdrop-filter: blur(26px) saturate(140%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+    opacity: 0.9;
+    transform: translateY(0);
+    transition: opacity 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+#login-card:hover,
+#login-card:focus-within {
+    opacity: 1;
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.login-header {
+    text-align: center;
+    margin-bottom: 20px;
+}
+
+.login-badge {
+    width: 46px;
+    height: 46px;
+    margin: 0 auto 12px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    background: rgba(255, 46, 99, 0.14);
+    border: 1px solid rgba(255, 46, 99, 0.28);
+}
+
+.login-header h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+}
+
+.login-header p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.login-error {
+    margin-bottom: 14px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    text-align: center;
+    color: #ffd7de;
+    background: rgba(229, 57, 85, 0.2);
+    border: 1px solid rgba(229, 57, 85, 0.45);
+}
+
+.login-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.pin-row {
+    display: flex;
+    gap: 8px;
+}
+
+.pin-row input {
+    flex: 1;
+    min-width: 0;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font-size: 15px;
+    letter-spacing: 0.12em;
+    outline: none;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.pin-row input::placeholder {
+    letter-spacing: normal;
+    color: var(--text-muted);
+}
+
+.pin-row input:focus {
+    border-color: var(--accent);
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.login-submit {
+    height: 42px;
+    padding: 0 16px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.login-keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.login-keypad button {
+    height: 46px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+    font-size: 17px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+    touch-action: manipulation;
+}
+
+.login-keypad button:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+.login-keypad button:active {
+    transform: scale(0.96);
+    background: rgba(255, 46, 99, 0.25);
+}
+
+.login-keypad button.key-muted {
+    color: var(--text-muted);
+    font-size: 15px;
+}
+
+/* =========================================================
+   SLIDESHOW TRIPTYCH & OVERLAY
+   ========================================================= */
+#triptych-container {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: row;
+    background-color: #000;
+}
+
+#triptych-container.vertical-stack {
+    flex-direction: column;
+}
+
+.triptych-part {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+}
+
+.triptych-part.main {
+    flex: 0 0 auto;
+    z-index: 5;
+}
+
+.triptych-part.main img,
+.triptych-part.main video {
+    height: 100dvh;
+    width: auto;
+    display: block;
+    object-fit: cover;
+}
+
+#triptych-container.vertical-stack .triptych-part.main img,
+#triptych-container.vertical-stack .triptych-part.main video {
+    width: 100dvw;
+    height: auto;
+}
+
+.triptych-part.side {
+    z-index: 3;
+}
+
+.triptych-part.side img,
+.triptych-part.side video,
+.triptych-part.side canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 1;
+    filter: brightness(0.8) blur(10px);
+}
+
+#overlay {
+    position: fixed;
+    inset: 0;
+    background-color: #000;
+    opacity: 0;
+    transition: opacity 0.5s ease-in;
+    z-index: 10;
+    pointer-events: none;
+}
+
+video {
+    color-interpolation: sRGB;
+    content-visibility: auto;
+}
+
+/* =========================================================
+   SHARED GLASS BUTTONS & FLOATING WINDOWS (OPACITY ON HOVER)
+   ========================================================= */
+.btn-accent,
+.btn-danger {
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.18s ease, transform 0.1s ease, box-shadow 0.18s ease;
+    touch-action: manipulation;
+}
+
+.btn-accent {
+    background: var(--accent);
+    box-shadow: 0 4px 14px rgba(255, 46, 99, 0.3);
+}
+
+.btn-accent:hover {
+    background: var(--accent-hover);
+}
+
+.btn-danger {
+    background: var(--danger);
+    box-shadow: 0 4px 14px rgba(229, 57, 85, 0.28);
+}
+
+.btn-danger:hover {
+    background: var(--danger-hover);
+}
+
+.btn-accent:active,
+.btn-danger:active {
+    transform: scale(0.97);
+}
+
+#duration-container,
+#delete-container {
+    position: fixed;
+    top: 0;
+    z-index: 120;
+    padding: 16px;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    pointer-events: auto;
+}
+
+#duration-container {
+    left: 0;
+}
+
+#delete-container {
+    right: 0;
+}
+
+#duration-container:hover,
+#duration-container:focus-within,
+#duration-container.visible,
+#delete-container:hover,
+#delete-container:focus-within,
+#delete-container.visible {
+    opacity: 1;
+}
+
+.glass-panel {
+    width: 224px;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.panel-header {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.preset-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.preset-btn {
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.preset-btn:hover,
+.preset-btn.active {
+    background: rgba(255, 46, 99, 0.22);
+    border-color: rgba(255, 46, 99, 0.55);
+}
+
+.panel-row {
+    display: flex;
+    gap: 6px;
+}
+
+.panel-row input {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+}
+
+.panel-row input::placeholder {
+    color: var(--text-muted);
+}
+
+.panel-row input:focus {
+    border-color: var(--accent);
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.panel-row button {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    flex-shrink: 0;
+}
+
+.compact-keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.compact-keypad button {
+    height: 34px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease;
+    touch-action: manipulation;
+}
+
+.compact-keypad button:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.compact-keypad button:active {
+    transform: scale(0.95);
+    background: rgba(255, 46, 99, 0.24);
+}
+
+.compact-keypad button.key-muted {
+    color: var(--text-muted);
+}
+
+/* =========================================================
+   SOUND AUTOPLAY TOAST (ROOM 1 FALLBACK)
+   ========================================================= */
+#sound-unlock-toast {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-8px);
+    z-index: 150;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 46, 99, 0.45);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+#sound-unlock-toast.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+}
+
+/* =========================================================
+   SEEK FEEDBACK
+   ========================================================= */
+.seek-feedback {
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    color: #fff;
+    font-size: 18px;
+    font-weight: 600;
+    padding: 12px 20px;
+    border-radius: 14px;
+    z-index: 1000;
+    pointer-events: none;
+    backdrop-filter: blur(12px);
+    animation: seekFade 0.6s ease forwards;
+}
+
+@keyframes seekFade {
+    0%   { opacity: 1; transform: translateY(-50%) scale(1); }
+    100% { opacity: 0; transform: translateY(-50%) scale(1.2); }
+}
+
+/* =========================================================
+   UNIFIED BOTTOM CONTROL BAR (OPACITY ON HOVER)
+   ========================================================= */
+#s1-controls-wrap,
+#scrubber-wrap {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    padding: 28px 16px calc(14px + env(safe-area-inset-bottom));
+    z-index: 100;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+}
+
+#s1-controls-wrap.visible,
+#s1-controls-wrap.hovered,
+#scrubber-wrap.dragging,
+#scrubber-wrap.visible,
+#scrubber-wrap.hovered {
+    opacity: 1;
+}
+
+@media (hover: hover) {
+    #s1-controls-wrap:hover,
+    #scrubber-wrap:hover {
+        opacity: 1;
+    }
+}
+
+.controls-dock,
+#scrubber-controls {
+    max-width: 920px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 12px;
+    padding: 0 16px;
+    height: 48px;
+    border-radius: 16px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+}
+
+.time-label,
+#scrubber-current,
+#scrubber-total {
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.time-label.muted,
+#scrubber-total {
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+/* --- Room 1 interactive progress bar --- */
+#progress-container {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+}
+
+.progress-track {
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+#progress-bar {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    border-radius: 999px;
+    box-shadow: 0 0 10px var(--accent-glow);
+    transition: width 0.1s linear;
+}
+
+/* --- Room 2 scrubber --- */
+#scrubber-fill-space {
+    flex: 1;
+    min-width: 0;
+}
+
+#scrubber-area {
+    width: 100%;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    cursor: pointer;
+}
+
+#scrubber-track {
+    position: relative;
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+}
+
+#scrubber-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    border-radius: 999px;
+    box-shadow: 0 0 10px var(--accent-glow);
+    transition: width 0.1s linear;
+}
+
+#scrubber-handle {
+    position: absolute;
+    top: 50%;
+    left: 0%;
+    transform: translate(-50%, -50%);
+    width: 14px;
+    height: 14px;
+    background: #fff;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    opacity: 0;
+    transition: opacity 0.15s, left 0.1s linear;
+}
+
+#scrubber-area:hover #scrubber-handle,
+#scrubber-wrap.dragging #scrubber-handle {
+    opacity: 1;
+}
+
+/* --- Floating time bubble above Room 2 scrubber --- */
+#scrubber-thumb {
+    position: absolute;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+    transform: translateX(-50%);
+    z-index: 200;
+}
+
+#scrubber-wrap.dragging #scrubber-thumb {
+    opacity: 1;
+}
+
+#scrubber-thumb-time {
+    background: var(--accent);
+    color: #fff;
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    box-shadow: 0 4px 14px var(--accent-glow);
+    white-space: nowrap;
+}
+
+#scrubber-thumb-line {
+    width: 2px;
+    height: 10px;
+    background: rgba(255, 46, 99, 0.65);
+}
+
+/* --- Dock icon buttons --- */
+#volume-toggle,
+#fullscreen-btn {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+#volume-toggle:hover,
+#fullscreen-btn:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+#volume-toggle.is-active {
+    color: var(--accent);
+}
