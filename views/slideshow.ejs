@@ -18,6 +18,7 @@
         <div class="triptych-part main" id="part-main">
             <img id="slideshow-image" alt="" style="display: none;" />
             <video id="slideshow-video" playsinline style="display: none;"></video>
+            <canvas id="slideshow-video-gl" class="video-upscaled" style="display: none;"></canvas>
         </div>
         
         <div class="triptych-part side" id="part-side2">
@@ -53,25 +54,23 @@
     </div>
 
     <div id="delete-container">
-        <div class="glass-panel">
-            <div class="panel-header">Delete Current</div>
-            <form id="delete-password-form" class="panel-row">
-                <input type="password" id="password-input" name="password" placeholder="PIN" required>
-                <button type="submit" class="btn-danger">Delete</button>
-            </form>
-            <div id="keyboard" class="compact-keypad">
-                <button type="button" onclick="addToPassword('1')">1</button>
-                <button type="button" onclick="addToPassword('2')">2</button>
-                <button type="button" onclick="addToPassword('3')">3</button>
-                <button type="button" onclick="addToPassword('4')">4</button>
-                <button type="button" onclick="addToPassword('5')">5</button>
-                <button type="button" onclick="addToPassword('6')">6</button>
-                <button type="button" onclick="addToPassword('7')">7</button>
-                <button type="button" onclick="addToPassword('8')">8</button>
-                <button type="button" onclick="addToPassword('9')">9</button>
-                <button type="button" class="key-muted" onclick="clearPassword()">C</button>
-                <button type="button" onclick="addToPassword('0')">0</button>
-                <button type="button" class="key-muted" onclick="deleteLast()">←</button>
+        <div class="glass-panel delete-panel">
+            <button type="button" id="delete-trigger-btn" class="btn-danger delete-trigger" aria-label="Delete current media">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                    <path d="M10 11v6"></path>
+                    <path d="M14 11v6"></path>
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                </svg>
+                <span>Delete</span>
+            </button>
+            <div id="delete-confirm-box" class="delete-confirm-box" style="display: none;">
+                <div class="delete-confirm-text">Delete permanently?</div>
+                <div class="delete-confirm-actions">
+                    <button type="button" id="delete-cancel-btn" class="btn-ghost">Cancel</button>
+                    <button type="button" id="delete-confirm-btn" class="btn-danger">Confirm</button>
+                </div>
             </div>
         </div>
     </div>
@@ -85,19 +84,25 @@
                 </div>
             </div>
             <span id="s1-total" class="time-label muted">0:00</span>
+            <button type="button" id="upscale-toggle" class="dock-pill-btn" aria-label="Toggle 4K WebGL upscale" title="WebGL 4K Upscale (Anime4K)">4K</button>
+            <button type="button" id="fg-toggle" class="dock-pill-btn" aria-label="Toggle 60fps Frame Generation" title="Frame Generation 60fps">60</button>
             <button type="button" id="fullscreen-btn" onclick="toggleFullscreen()" aria-label="Toggle fullscreen" title="Fullscreen"></button>
         </div>
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="/favicon.js"></script>
+    <script src="/video_upscaler.js"></script>
     <script>
         const socket = io({ query: { room: 'slideshow1' } });
 
         // --- Elements ---
         const overlay = document.getElementById('overlay');
-        const deleteForm = document.getElementById('delete-password-form');
-        const passwordInput = document.getElementById('password-input');
+        const deleteContainer = document.getElementById('delete-container');
+        const deleteTriggerBtn = document.getElementById('delete-trigger-btn');
+        const deleteConfirmBox = document.getElementById('delete-confirm-box');
+        const deleteCancelBtn = document.getElementById('delete-cancel-btn');
+        const deleteConfirmBtn = document.getElementById('delete-confirm-btn');
         const durationForm = document.getElementById('duration-form');
         const durationInput = document.getElementById('duration-input');
         const container = document.getElementById('triptych-container');
@@ -110,8 +115,43 @@
         const fullscreenBtn = document.getElementById('fullscreen-btn');
         
         const mainVideo = document.getElementById('slideshow-video');
+        const mainVideoGl = document.getElementById('slideshow-video-gl');
+        const upscaleToggleBtn = document.getElementById('upscale-toggle');
+        const fgToggleBtn = document.getElementById('fg-toggle');
         mainVideo.defaultMuted = false;
         const mainImage = document.getElementById('slideshow-image');
+
+        let videoUpscalePref = localStorage.getItem('slideshow_video_4k') !== '0';
+        let videoFgPref = localStorage.getItem('slideshow_video_fg') !== '0';
+        const videoEnhancer = window.createVideoEnhancer ? window.createVideoEnhancer({
+            canvas: mainVideoGl,
+            video: mainVideo,
+            mode: 'anime',
+            initialUpscale: videoUpscalePref,
+            initialFg: videoFgPref
+        }) : null;
+
+        function updateVideoEnhancerButtons() {
+            upscaleToggleBtn?.classList.toggle('active', videoUpscalePref);
+            fgToggleBtn?.classList.toggle('active', videoFgPref);
+        }
+        updateVideoEnhancerButtons();
+
+        upscaleToggleBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            videoUpscalePref = !videoUpscalePref;
+            localStorage.setItem('slideshow_video_4k', videoUpscalePref ? '1' : '0');
+            videoEnhancer?.setUpscale(videoUpscalePref);
+            updateVideoEnhancerButtons();
+        });
+
+        fgToggleBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            videoFgPref = !videoFgPref;
+            localStorage.setItem('slideshow_video_fg', videoFgPref ? '1' : '0');
+            videoEnhancer?.setFg(videoFgPref);
+            updateVideoEnhancerButtons();
+        });
 
         const allImgElements = document.querySelectorAll('img');
         const sideCanvases = [document.getElementById('vid-side1'), document.getElementById('vid-side2')];
@@ -120,6 +160,7 @@
         let currentMedia = null;
         let isTransitioning = false;
         let pendingData = null; 
+        let pendingUpscaled = null;
         let lastObjectURL = null;
         let mediaSessionId = 0;
         let lastHardSyncAt = 0;
@@ -149,6 +190,8 @@
 
         function startMediaTransition(data) {
             isTransitioning = true;
+            pendingUpscaled = null;
+            resetDeleteConfirm();
             currentMedia = data;
             preloadMedia(data);
         }
@@ -163,8 +206,19 @@
                     return;
                 }
 
-                // Images: full blob download
-                const response = await fetch(data.url);
+                // Images: full blob download (prefer cached 4K upscale with fallback to original)
+                let response;
+                if (data.upscaledUrl) {
+                    try {
+                        response = await fetch(data.upscaledUrl);
+                        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    } catch (e) {
+                        response = await fetch(data.url);
+                    }
+                } else {
+                    response = await fetch(data.url);
+                }
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const blob = await response.blob();
                 const objectURL = URL.createObjectURL(blob);
                 currentMedia.objectURL = objectURL;
@@ -195,8 +249,62 @@
             if (lastObjectURL) URL.revokeObjectURL(lastObjectURL); 
             lastObjectURL = currentMedia ? currentMedia.objectURL : null;
             isTransitioning = false; 
+            if (pendingUpscaled && currentMedia && pendingUpscaled.url === currentMedia.url) {
+                const info = pendingUpscaled;
+                pendingUpscaled = null;
+                applyUpscaledSwap(info);
+            }
             playPendingMedia();
         } 
+
+        async function applyUpscaledSwap(info) {
+            if (!currentMedia || currentMedia.url !== info.url || currentMedia.mediaType !== 'image') return;
+            const sessionId = mediaSessionId;
+            const targetUrl = info.url;
+            let objectURL = null;
+            try {
+                const response = await fetch(info.upscaledUrl);
+                if (!response.ok) return;
+                const blob = await response.blob();
+                objectURL = URL.createObjectURL(blob);
+
+                await new Promise((resolve, reject) => {
+                    const hiRes = new Image();
+                    hiRes.onload = () => resolve(hiRes);
+                    hiRes.onerror = reject;
+                    hiRes.src = objectURL;
+                }).then((hiRes) => {
+                    if (sessionId !== mediaSessionId || !currentMedia || currentMedia.url !== targetUrl || isTransitioning) {
+                        URL.revokeObjectURL(objectURL);
+                        return;
+                    }
+                    ['img-side1', 'slideshow-image', 'img-side2'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el) el.src = objectURL;
+                    });
+                    if (lastObjectURL && lastObjectURL !== objectURL) {
+                        URL.revokeObjectURL(lastObjectURL);
+                    }
+                    lastObjectURL = objectURL;
+                    currentMedia.objectURL = objectURL;
+                    currentMedia.upscaledUrl = info.upscaledUrl;
+                    currentMedia.naturalWidth = hiRes.naturalWidth;
+                    currentMedia.naturalHeight = hiRes.naturalHeight;
+                });
+            } catch (e) {
+                if (objectURL) URL.revokeObjectURL(objectURL);
+            }
+        }
+
+        socket.on('media_upscaled', (info) => {
+            if (!info || !info.url || !info.upscaledUrl) return;
+            if (!currentMedia || currentMedia.url !== info.url || currentMedia.mediaType !== 'image') return;
+            if (isTransitioning) {
+                pendingUpscaled = info;
+                return;
+            }
+            applyUpscaledSwap(info);
+        });
 
         let pendingUnmuteFallback = false;
         function hideSoundUnlockToast() {
@@ -330,12 +438,16 @@
             drawSideCanvases();
             window.updateDynamicFavicon?.(mainVideo, { blurPx: 6, borderColor: 'rgba(192, 132, 252, 0.6)' });
         });
-        mainVideo.addEventListener('seeked', drawSideCanvases);
+        mainVideo.addEventListener('seeked', () => {
+            videoEnhancer?.resetMotion();
+            drawSideCanvases();
+        });
 
         function onFadeOutComplete() {
             mediaSessionId++;
             const sessionId = mediaSessionId;
 
+            videoEnhancer?.detach();
             mainVideo.pause();
             mainVideo.removeAttribute('src');
             mainVideo.load();
@@ -384,6 +496,7 @@
                 mainVideo.loop = isCurrentShort();
                 mainVideo.src = mediaUrl;
                 mainVideo.load();
+                videoEnhancer?.attach();
 
                 const startSyncedPlayback = () => {
                     if (sessionId !== mediaSessionId || !currentMedia) return;
@@ -534,11 +647,49 @@
         allImgElements.forEach(img => img.onerror = handleMediaError);
         mainVideo.onerror = handleMediaError;
 
-        // --- Forms ---
-        deleteForm.addEventListener('submit', (e) => {
-            e.preventDefault(); 
-            if (currentMedia) socket.emit('verify_delete', { imageUrl: currentMedia.url, password: passwordInput.value });
-            passwordInput.value = ''; 
+        // --- 2-step Delete with confirmation ---
+        let pendingDeleteUrl = null;
+        let deleteConfirmTimer = null;
+
+        function resetDeleteConfirm() {
+            pendingDeleteUrl = null;
+            if (deleteConfirmTimer) {
+                clearTimeout(deleteConfirmTimer);
+                deleteConfirmTimer = null;
+            }
+            if (deleteConfirmBox) deleteConfirmBox.style.display = 'none';
+            if (deleteTriggerBtn) deleteTriggerBtn.style.display = 'inline-flex';
+            if (deleteContainer) deleteContainer.classList.remove('visible');
+        }
+
+        deleteTriggerBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!currentMedia) return;
+            pendingDeleteUrl = currentMedia.url;
+            deleteTriggerBtn.style.display = 'none';
+            deleteConfirmBox.style.display = 'flex';
+            deleteContainer.classList.add('visible');
+            if (deleteConfirmTimer) clearTimeout(deleteConfirmTimer);
+            deleteConfirmTimer = setTimeout(resetDeleteConfirm, 8000);
+        });
+
+        deleteCancelBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            resetDeleteConfirm();
+        });
+
+        deleteConfirmBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (currentMedia && pendingDeleteUrl && currentMedia.url === pendingDeleteUrl) {
+                socket.emit('delete_media', { imageUrl: pendingDeleteUrl, confirmed: true });
+            }
+            resetDeleteConfirm();
+        });
+
+        document.addEventListener('click', (e) => {
+            if (pendingDeleteUrl && !e.target.closest('#delete-container')) {
+                resetDeleteConfirm();
+            }
         });
 
         durationForm.addEventListener('submit', (e) => {
@@ -554,20 +705,19 @@
             if (btn) btn.classList.add('active');
         }
 
-        function addToPassword(n) { passwordInput.value += n; }
-        function clearPassword() { passwordInput.value = ''; }
-        function deleteLast() { passwordInput.value = passwordInput.value.slice(0, -1); }
-
         // --- Rotation handling ---
         window.addEventListener('resize', () => {
             setTimeout(() => {
                 if (!currentMedia) return;
+                const imgW = currentMedia.naturalWidth || imagePreloader.naturalWidth;
+                const imgH = currentMedia.naturalHeight || imagePreloader.naturalHeight;
                 const fileAR = currentMedia.mediaType === 'image'
-                    ? (imagePreloader.naturalWidth / imagePreloader.naturalHeight)
+                    ? (imgW / imgH)
                     : (mainVideo.videoWidth && mainVideo.videoHeight ? (mainVideo.videoWidth / mainVideo.videoHeight) : 1);
                 const screenAR = window.innerWidth / window.innerHeight;
                 if (fileAR > screenAR) container.classList.add('vertical-stack');
                 else container.classList.remove('vertical-stack');
+                videoEnhancer?.resize();
             }, 100);
         });
 

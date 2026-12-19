@@ -366,6 +366,8 @@ FodyWeavers.xsd
 /passwords.js
 .env
 shownFiles*.json
+shownFiles*.enc
+shownFiles*.enc.tmp
 public/images/
 ai_generator.js
 workflow_api.json

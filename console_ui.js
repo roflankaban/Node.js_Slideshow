@@ -33,6 +33,7 @@ const state = {
     dirsTotal: 0,
     getRoomsSnapshot: () => [],
     getLoginBgSnapshot: null,
+    getUpscalerSnapshot: null,
     logs: [],
     refreshTimer: null,
     renderThrottleTimer: null,
@@ -180,6 +181,7 @@ function renderRoomRows(room, innerWidth) {
     if (room.currentMedia && room.status === 'PLAYING') {
         const cm = room.currentMedia;
         const typeTag = cm.category === 'photo' ? 'PHOTO' : (cm.mediaType === 'video' ? 'VIDEO' : 'GIF');
+        const badge4k = cm.isUpscaled ? ` ${C.brightCyan}[4K]${C.reset}` : '';
         const elapsed = Math.min(cm.effectiveDuration || 0, Math.max(0, Date.now() - (cm.startTime || Date.now())));
         const dur = cm.effectiveDuration || 0;
         const mediaRatio = dur > 0 ? elapsed / dur : 0;
@@ -187,10 +189,10 @@ function renderRoomRows(room, innerWidth) {
         const timing = `${formatClock(elapsed)}/${formatClock(dur)}`;
         const sizeStr = cm.size > 0 ? ` (${formatBytes(cm.size)})` : '';
         const rightSide = `${sizeStr}  ${timing} ${miniBar}`;
-        const maxNameLen = Math.max(12, (innerWidth - 4) - visibleLen(`Now:    [${typeTag}] `) - visibleLen(rightSide));
+        const maxNameLen = Math.max(12, (innerWidth - 4) - visibleLen(`Now:    [${typeTag}]`) - (cm.isUpscaled ? 5 : 0) - 1 - visibleLen(rightSide));
         const safeName = truncateVisible(cm.filename || 'unknown', maxNameLen);
         const line4 =
-            `Now:    ${accent}[${typeTag}]${C.reset} ${safeName}` +
+            `Now:    ${accent}[${typeTag}]${C.reset}${badge4k} ${safeName}` +
             `${C.dim}${sizeStr}${C.reset}  ${timing} ${miniBar}`;
         rows.push(padRow(line4, innerWidth));
     } else {
@@ -223,12 +225,61 @@ function renderLoginBgRows(loginBg, innerWidth) {
         padRow(line2, innerWidth)
     ];
 }
+function renderUpscalerRows(snap, innerWidth) {
+    if (!snap) {
+        return [padRow(`Status: ${C.dim}Initializing...${C.reset}`, innerWidth)];
+    }
+
+    let badge;
+    if (!snap.enabled || snap.status === 'DISABLED') {
+        badge = `${C.gray}○ DISABLED${C.reset}`;
+    } else if (snap.status === 'UPSCALING') {
+        badge = `${C.brightCyan}● UPSCALING${C.reset}`;
+    } else if (snap.status === 'BUSY') {
+        badge = `${C.brightYellow}◌ BUSY${C.reset}`;
+    } else if (snap.status === 'OFFLINE') {
+        badge = `${C.gray}○ OFFLINE${C.reset}`;
+    } else if (snap.status === 'ERROR') {
+        badge = `${C.brightRed}● ERROR${C.reset}`;
+    } else {
+        badge = `${C.brightGreen}● IDLE${C.reset}`;
+    }
+
+    const r1Model = (snap.roomModels && snap.roomModels.slideshow1) ? snap.roomModels.slideshow1.replace(/\.(pth|safetensors)$/i, '') : 'anime';
+    const r2Model = (snap.roomModels && snap.roomModels.slideshow2) ? snap.roomModels.slideshow2.replace(/\.(pth|safetensors)$/i, '') : 'photo';
+    const line1 =
+        `Status: ${badge}   ` +
+        `RAM: ${C.bold}${snap.cacheCount}/${snap.maxCacheEntries}${C.reset} (${formatBytes(snap.cacheBytes)})   ` +
+        `Done: ${C.bold}${snap.completed}${C.reset}  ` +
+        `${C.dim}Skip(B:${snap.skippedBusy}/O:${snap.skippedOffline}/4K:${snap.skipped4k})${C.reset}`;
+
+    let line2;
+    if (snap.status === 'UPSCALING' && snap.activeFile) {
+        const roomTag = snap.activeRoom === 'slideshow1' ? 'R1' : 'R2';
+        line2 = `Active: ${C.brightCyan}[${roomTag}]${C.reset} ${snap.activeFile} ${C.dim}(${snap.activeModel || ''})${C.reset}`;
+    } else if (snap.lastResult) {
+        const lr = snap.lastResult;
+        const roomTag = lr.roomName === 'slideshow1' ? 'R1' : 'R2';
+        line2 =
+            `Last:   ${C.cyan}[${roomTag}]${C.reset} ${lr.origWidth}x${lr.origHeight}→${lr.outWidth}x${lr.outHeight} ` +
+            `(${(lr.elapsedMs / 1000).toFixed(1)}s, ${formatBytes(lr.sizeBytes)}) ${C.dim}${lr.filename}${C.reset}`;
+    } else {
+        line2 = `Models: ${C.dim}R1=${r1Model}  |  R2=${r2Model}${C.reset}`;
+    }
+
+    return [
+        padRow(line1, innerWidth),
+        padRow(line2, innerWidth)
+    ];
+}
+
 function getTagStyle(tag, level) {
     if (level === 'error') return `${C.brightRed}[${tag.padEnd(5)}]${C.reset}`;
     if (level === 'warn') return `${C.brightYellow}[${tag.padEnd(5)}]${C.reset}`;
     if (tag === 'ROOM1') return `${C.brightMagenta}[${tag.padEnd(5)}]${C.reset}`;
     if (tag === 'ROOM2') return `${C.brightRed}[${tag.padEnd(5)}]${C.reset}`;
     if (tag === 'LOGIN') return `${C.cyan}[${tag.padEnd(5)}]${C.reset}`;
+    if (tag === '4K') return `${C.brightCyan}[${tag.padEnd(5)}]${C.reset}`;
     if (tag === 'DEL') return `${C.yellow}[${tag.padEnd(5)}]${C.reset}`;
     return `${C.green}[${tag.padEnd(5)}]${C.reset}`;
 }
@@ -269,6 +320,13 @@ function buildFrame(cols = process.stdout.columns || 96, rows = process.stdout.r
     const loginSnap = typeof state.getLoginBgSnapshot === 'function' ? state.getLoginBgSnapshot() : null;
     lines.push(sectionBorder('╠', '═', '╣', innerWidth, 'LOGIN BACKGROUND (Room 1 Blurred)', C.gray, C.cyan));
     lines.push(...renderLoginBgRows(loginSnap, innerWidth));
+
+    // ComfyUI 4K Upscaler
+    if (typeof state.getUpscalerSnapshot === 'function') {
+        const upSnap = state.getUpscalerSnapshot();
+        lines.push(sectionBorder('╠', '═', '╣', innerWidth, '4K UPSCALER (ComfyUI RAM Cache)', C.gray, C.brightCyan));
+        lines.push(...renderUpscalerRows(upSnap, innerWidth));
+    }
 
     // Recent Events
     lines.push(sectionBorder('╠', '═', '╣', innerWidth, 'RECENT EVENTS', C.gray, C.white));
@@ -343,10 +401,11 @@ function log(tag, message, level = 'info') {
     }
 }
 
-function start({ port, getRoomsSnapshot, getLoginBgSnapshot } = {}) {
+function start({ port, getRoomsSnapshot, getLoginBgSnapshot, getUpscalerSnapshot } = {}) {
     if (port) state.port = port;
     if (typeof getRoomsSnapshot === 'function') state.getRoomsSnapshot = getRoomsSnapshot;
     state.getLoginBgSnapshot = typeof getLoginBgSnapshot === 'function' ? getLoginBgSnapshot : null;
+    state.getUpscalerSnapshot = typeof getUpscalerSnapshot === 'function' ? getUpscalerSnapshot : null;
 
     state.startedAt = Date.now();
     state.started = true;
@@ -400,6 +459,7 @@ module.exports = {
     start,
     stop,
     render,
+    scheduleRender,
     log,
     setServerStatus,
     setDirsStatus,

@@ -254,7 +254,8 @@ body {
 }
 
 .triptych-part.main img,
-.triptych-part.main video {
+.triptych-part.main video,
+.triptych-part.main canvas.video-upscaled {
     height: 100dvh;
     width: auto;
     display: block;
@@ -262,9 +263,21 @@ body {
 }
 
 #triptych-container.vertical-stack .triptych-part.main img,
-#triptych-container.vertical-stack .triptych-part.main video {
+#triptych-container.vertical-stack .triptych-part.main video,
+#triptych-container.vertical-stack .triptych-part.main canvas.video-upscaled {
     width: 100dvw;
     height: auto;
+}
+
+.video-webgl-source {
+    position: fixed !important;
+    left: -9999px !important;
+    top: 0 !important;
+    width: 2px !important;
+    height: 2px !important;
+    opacity: 0.001 !important;
+    pointer-events: none !important;
+    z-index: -1 !important;
 }
 
 .triptych-part.side {
@@ -471,6 +484,70 @@ video {
 
 .compact-keypad button.key-muted {
     color: var(--text-muted);
+}
+
+/* --- Simple 2-step Delete button with inline confirmation --- */
+.delete-panel {
+    width: auto;
+    min-width: 112px;
+    padding: 8px;
+    border-radius: 14px;
+    gap: 8px;
+}
+
+.delete-trigger {
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    white-space: nowrap;
+}
+
+.delete-confirm-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 2px 4px 4px;
+    min-width: 168px;
+}
+
+.delete-confirm-text {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    text-align: center;
+}
+
+.delete-confirm-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.delete-confirm-actions button {
+    flex: 1;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.btn-ghost {
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+    touch-action: manipulation;
+}
+
+.btn-ghost:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.24);
 }
 
 /* =========================================================
@@ -743,4 +820,40 @@ video {
 
 #volume-toggle.is-active {
     color: var(--accent);
+}
+
+.dock-pill-btn {
+    flex-shrink: 0;
+    height: 28px;
+    min-width: 34px;
+    padding: 0 8px;
+    margin: 0;
+    border: 1px solid var(--glass-border);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(255, 255, 255, 0.58);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dock-pill-btn:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+.dock-pill-btn.active {
+    color: #fff;
+    background: rgba(255, 46, 99, 0.28);
+    border-color: rgba(255, 46, 99, 0.65);
+    box-shadow: 0 0 10px rgba(255, 46, 99, 0.28);
 }

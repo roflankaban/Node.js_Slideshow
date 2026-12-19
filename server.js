@@ -8,6 +8,8 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const ffmpeg = require('fluent-ffmpeg');
 const ui = require('./console_ui');
+const upscaler = require('./upscaler');
+const { createEncryptedHistory } = require('./encrypted_history');
 
 const app = express();
 const server = http.createServer(app);
@@ -73,7 +75,8 @@ if (okDirsCount === totalDirsCount) {
 }
 
 
-const { PASSWORD, SECOND_PASSWORD, DEL_PASS } = require('./passwords');
+const { PASSWORD, SECOND_PASSWORD, S2_HISTORY_KEY } = require('./passwords');
+const s2HistoryCrypto = createEncryptedHistory(process.env.S2_HISTORY_KEY || S2_HISTORY_KEY || SECOND_PASSWORD);
 
 // --- Stateful Server Logic ---
 
@@ -132,7 +135,9 @@ const slideshowState = {
         playedPhotos: [],
         unplayedVideoGifs: [],
         playedVideoGifs: [],
-        shownFilePath: path.join(__dirname, 'shownFiles_s2.json'),
+        shownFilePath: path.join(__dirname, 'shownFiles_s2.enc'),
+        legacyShownFilePath: path.join(__dirname, 'shownFiles_s2.json'),
+        historyCrypto: s2HistoryCrypto,
         shownFiles: new Set(),
         currentMedia: null,
         timer: null,
@@ -178,19 +183,35 @@ function getRoomsSnapshot() {
                     category: s.currentMedia.category,
                     size: s.currentMedia.size,
                     startTime: s.currentMedia.startTime,
-                    effectiveDuration: s.currentMedia.effectiveDuration
+                    effectiveDuration: s.currentMedia.effectiveDuration,
+                    isUpscaled: Boolean(s.currentMedia.upscaledUrl)
                 }
                 : null
         };
     });
 }
 
+function getShownKey(state, fullPath) {
+    return state.historyCrypto ? state.historyCrypto.hashPath(fullPath) : fullPath;
+}
+
 /**
- * Loads the list of already shown files from its JSON file.
+ * Loads the list of already shown files from its JSON or encrypted HMAC store.
  * @param {object} state - The state object for the slideshow.
  */
 function loadPlayedFiles(state) {
     try {
+        if (state.historyCrypto) {
+            const { set, migratedCount } = state.historyCrypto.loadAndMigrateSync(
+                state.shownFilePath,
+                state.legacyShownFilePath
+            );
+            state.shownFiles = set;
+            if (migratedCount > 0) {
+                ui.log(state.roomTag, `Migrated ${migratedCount} entries to encrypted history and wiped plaintext JSON.`);
+            }
+            return;
+        }
         if (fs.existsSync(state.shownFilePath)) {
             const data = fs.readFileSync(state.shownFilePath, 'utf8');
             // Handle potential empty or invalid JSON
@@ -224,6 +245,15 @@ function loadPlayedFiles(state) {
  * @param {object} state - The state object.
  */
 function savePlayedFiles(state) {
+    if (state.historyCrypto) {
+        const snapshot = new Set(state.shownFiles);
+        state.saveChain = state.saveChain
+            .then(() => state.historyCrypto.saveAsync(state.shownFilePath, snapshot))
+            .catch((err) => {
+                ui.log(state.roomTag, `Error saving ${path.basename(state.shownFilePath)}: ${err.message}`, 'error');
+            });
+        return;
+    }
     const data = JSON.stringify(Array.from(state.shownFiles));
     state.saveChain = state.saveChain
         .then(() => fs.promises.writeFile(state.shownFilePath, data))
@@ -238,6 +268,17 @@ function savePlayedFiles(state) {
  */
 function clearPlayedFiles(state) {
     state.shownFiles = new Set();
+    if (state.historyCrypto) {
+        state.saveChain = state.saveChain
+            .then(() => state.historyCrypto.saveAsync(state.shownFilePath, new Set()))
+            .then(() => {
+                ui.log(state.roomTag, 'Encrypted played file cache cleared.');
+            })
+            .catch((err) => {
+                ui.log(state.roomTag, `Error clearing ${path.basename(state.shownFilePath)}: ${err.message}`, 'error');
+            });
+        return;
+    }
     state.saveChain = state.saveChain
         .then(() => fs.promises.writeFile(state.shownFilePath, '[]'))
         .then(() => {
@@ -377,7 +418,7 @@ async function scanAndBuildQueue(state) {
                 };
 
                 // SORTING: Check against the loaded 'shownFiles' set
-                const isShown = state.shownFiles.has(fullPath);
+                const isShown = state.shownFiles.has(getShownKey(state, fullPath));
 
                 // Add to the correct category list strictly by file type
                 if (category === 'photo') {
@@ -538,17 +579,21 @@ async function playNextMedia(state) {
         : media.duration;
     const isShortVideo = media.mediaType === 'video' && media.duration < (effectiveDuration - 100);
 
+    const cachedUpscale = media.category === 'photo' ? upscaler.getCached(media.fullPath) : null;
+
     state.currentMedia = {
         ...media,
         startTime: Date.now(),
         effectiveDuration: effectiveDuration,
-        isShort: isShortVideo
+        isShort: isShortVideo,
+        upscaledUrl: cachedUpscale ? cachedUpscale.url : null,
+        upscaledDims: cachedUpscale ? `${cachedUpscale.outWidth}x${cachedUpscale.outHeight}` : null
     };
     state.isAdvancing = false;
 
     const wasPlayedList = media.category === 'photo' ? state.playedPhotos : state.playedVideoGifs;
     wasPlayedList.push(media);
-    state.shownFiles.add(media.fullPath);
+    state.shownFiles.add(getShownKey(state, media.fullPath));
     savePlayedFiles(state);
 
     const dataToSend = {
@@ -558,13 +603,42 @@ async function playNextMedia(state) {
         elapsed: 0,
         duration: media.duration,
         effectiveDuration: effectiveDuration,
-        isShort: isShortVideo
+        isShort: isShortVideo,
+        upscaledUrl: cachedUpscale ? cachedUpscale.url : null,
+        upscaledDims: cachedUpscale ? `${cachedUpscale.outWidth}x${cachedUpscale.outHeight}` : null
     };
 
     // Log playback status
     logSlideshowStatus(state, media, effectiveDuration);
 
     io.to(state.roomName).emit('new_media', dataToSend);
+
+    if (media.category === 'photo' && !cachedUpscale) {
+        upscaler.requestUpscale({
+            fullPath: media.fullPath,
+            roomName: state.roomName,
+            priority: 'current',
+            shouldKeepRunning: () => Boolean(state.currentMedia && state.currentMedia.fullPath === media.fullPath && state.timer)
+        }).then((entry) => {
+            if (entry && state.currentMedia && state.currentMedia.fullPath === media.fullPath && state.timer) {
+                state.currentMedia.upscaledUrl = entry.url;
+                state.currentMedia.upscaledDims = `${entry.outWidth}x${entry.outHeight}`;
+                io.to(state.roomName).emit('media_upscaled', {
+                    url: media.url,
+                    upscaledUrl: entry.url,
+                    origWidth: entry.origWidth,
+                    origHeight: entry.origHeight,
+                    outWidth: entry.outWidth,
+                    outHeight: entry.outHeight
+                });
+                ui.render();
+            }
+        }).catch(() => {}).finally(() => {
+            scheduleNextPhotoPrefetch(state);
+        });
+    } else {
+        scheduleNextPhotoPrefetch(state);
+    }
 
     if (state.roomName === 'slideshow1' && getLoginRoomSize() > 0) {
         if (loginBgState.timer) {
@@ -582,6 +656,26 @@ async function playNextMedia(state) {
         // Safety fallback (+5s) for long videos in case clients miss the ended event
         state.timer = setTimeout(() => playNextMedia(state), effectiveDuration + 5000);
     }
+}
+
+// Helper to prefetch 4K upscale for the next queued photo in a room
+function scheduleNextPhotoPrefetch(state) {
+    const room = io.sockets.adapter.rooms.get(state.roomName);
+    if (!room || room.size === 0) return;
+    const nextPhoto = state.unplayedPhotos.length > 0
+        ? state.unplayedPhotos[state.unplayedPhotos.length - 1]
+        : null;
+    if (!nextPhoto || upscaler.getCached(nextPhoto.fullPath)) return;
+
+    upscaler.requestUpscale({
+        fullPath: nextPhoto.fullPath,
+        roomName: state.roomName,
+        priority: 'prefetch',
+        shouldKeepRunning: () => {
+            const activeRoom = io.sockets.adapter.rooms.get(state.roomName);
+            return Boolean(activeRoom && activeRoom.size > 0);
+        }
+    }).catch(() => {});
 }
 
 // Helper for formatted playback log
@@ -687,6 +781,23 @@ function registerMediaRoutes(app) {
 
 // Register media routes now
 registerMediaRoutes(app);
+
+app.get('/upscaled/:token', (req, res) => {
+    const entry = upscaler.getByToken(req.params.token);
+    if (!entry) {
+        return res.status(404).send('Not Found');
+    }
+    if (entry.roomName === 'slideshow1' && !(req.session && req.session.authenticated)) {
+        return res.status(403).send('Forbidden');
+    }
+    if (entry.roomName === 'slideshow2' && !(req.session && req.session.authenticated2)) {
+        return res.status(403).send('Forbidden');
+    }
+    res.set('Content-Type', entry.contentType);
+    res.set('Cache-Control', 'private, max-age=300');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.send(entry.buffer);
+});
 
 // --- Blurred Room 1 backdrop for Login page (server-baked FFmpeg blur) ---
 const LOGIN_BG_INTERVAL_MS = 15000;
@@ -923,7 +1034,8 @@ server.listen(PORT, async () => {
     ui.start({
         port: PORT,
         getRoomsSnapshot,
-        getLoginBgSnapshot
+        getLoginBgSnapshot,
+        getUpscalerSnapshot: upscaler.getUpscalerSnapshot
     });
     ui.log('BOOT', `Server listening on http://localhost:${PORT}`);
     
@@ -1038,7 +1150,8 @@ io.on('connection', async (socket) => {
                 elapsed: elapsed,
                 duration: state.currentMedia.duration,
                 effectiveDuration: state.currentMedia.effectiveDuration,
-                isShort: Boolean(state.currentMedia.isShort)
+                isShort: Boolean(state.currentMedia.isShort),
+                upscaledUrl: state.currentMedia.upscaledUrl || null
             };
             socket.emit('new_media', dataToSend);
         }
@@ -1088,6 +1201,7 @@ io.on('connection', async (socket) => {
                 }
                 state.currentMedia = null;
                 state.isAdvancing = false;
+                upscaler.cancelPendingForRoom(roomName);
             } else if (roomSize > 1) {
                 ui.log(state.roomTag, `Viewer disconnected (${roomSize - 1} remaining).`);
             }
@@ -1144,106 +1258,106 @@ io.on('connection', async (socket) => {
         }
     });
 
-    // --- Delete Logic (scoped strictly to current authenticated room) ---
-    socket.on('verify_delete', (data) => {
+    // --- Delete Logic (scoped strictly to current authenticated room with explicit confirmation) ---
+    function handleDeleteMedia(socket, data) {
         const state = socket.state;
-        if (!state || !data || typeof data.imageUrl !== 'string') return;
+        if (!state || !data || typeof data.imageUrl !== 'string' || data.confirmed !== true) return;
 
-        const { imageUrl, password } = data;
-        
-        ui.log('DEL', `[${state.roomName}] Delete requested for ${path.basename(imageUrl)}`);
+        const { imageUrl } = data;
+        ui.log('DEL', `[${state.roomName}] Delete confirmed for ${path.basename(imageUrl)}`);
 
-        if (password === DEL_PASS) {
-            let fullPath = null;
-            let wasCurrent = false;
-            let mediaObject = null;
+        let fullPath = null;
+        let wasCurrent = false;
+        let mediaObject = null;
 
-            // Find the file in the room's state
-            const findFile = (url) => {
-                const lists = [
-                    state.unplayedPhotos,
-                    state.playedPhotos,
-                    state.unplayedVideoGifs,
-                    state.playedVideoGifs
-                ];
-                for (const list of lists) {
-                    const found = list.find(f => f.url === url);
-                    if (found) return found;
-                }
-                return null;
-            };
-
-            if (state.currentMedia && state.currentMedia.url === imageUrl) {
-                mediaObject = state.currentMedia;
-                wasCurrent = true;
-            } else {
-                mediaObject = findFile(imageUrl);
+        // Find the file in the room's state
+        const findFile = (url) => {
+            const lists = [
+                state.unplayedPhotos,
+                state.playedPhotos,
+                state.unplayedVideoGifs,
+                state.playedVideoGifs
+            ];
+            for (const list of lists) {
+                const found = list.find(f => f.url === url);
+                if (found) return found;
             }
+            return null;
+        };
 
-            if (mediaObject) {
-                fullPath = mediaObject.fullPath;
-            } else {
-                // Fallback strictly scoped to this room's directories and protected against path traversal
-                const dir = state.directories.find(d => imageUrl.startsWith(d.urlPrefix + '/'));
-                if (!dir) {
-                    ui.log('DEL', `[${state.roomName}] Invalid or cross-room URL: ${imageUrl}`, 'error');
-                    return;
-                }
-                let decodedName;
-                try {
-                    decodedName = decodeURIComponent(path.basename(imageUrl));
-                } catch (e) {
-                    ui.log('DEL', `[${state.roomName}] Malformed URL: ${imageUrl}`, 'error');
-                    return;
-                }
-                const resolvedDir = path.resolve(dir.path);
-                const candidatePath = path.resolve(resolvedDir, decodedName);
-                if (!candidatePath.startsWith(resolvedDir + path.sep)) {
-                    ui.log('DEL', `[${state.roomName}] Path traversal blocked: ${imageUrl}`, 'error');
-                    return;
-                }
-                fullPath = candidatePath;
-            }
-
-            fs.unlink(fullPath, (err) => {
-                if (err) {
-                    ui.log('DEL', `Error deleting file: ${err.message}`, 'error');
-                    return;
-                }
-                ui.log('DEL', `Deleted permanently: ${path.basename(fullPath)}`, 'warn');
-
-                // Remove from all lists
-                state.unplayedPhotos = state.unplayedPhotos.filter(f => f.fullPath !== fullPath);
-                state.playedPhotos = state.playedPhotos.filter(f => f.fullPath !== fullPath);
-                state.unplayedVideoGifs = state.unplayedVideoGifs.filter(f => f.fullPath !== fullPath);
-                state.playedVideoGifs = state.playedVideoGifs.filter(f => f.fullPath !== fullPath);
-
-                // Remove from shown files cache
-                if (state.shownFiles.has(fullPath)) {
-                    state.shownFiles.delete(fullPath);
-                    savePlayedFiles(state); // Save the removal
-                }
-                
-                // Update total count
-                state.totalFiles = state.unplayedPhotos.length + state.playedPhotos.length + state.unplayedVideoGifs.length + state.playedVideoGifs.length;
-                state.totalPhotos = state.unplayedPhotos.length + state.playedPhotos.length;
-                state.totalVideoGifs = state.unplayedVideoGifs.length + state.playedVideoGifs.length;
-
-                if (loginBgState.currentMedia && loginBgState.currentMedia.sourcePath === fullPath) {
-                    refreshLoginBg();
-                }
-
-                if (wasCurrent) {
-                    ui.log(state.roomTag, 'Current media deleted. Advancing to next.');
-                    playNextMedia(state);
-                } else {
-                    ui.render();
-                }
-            });
+        if (state.currentMedia && state.currentMedia.url === imageUrl) {
+            mediaObject = state.currentMedia;
+            wasCurrent = true;
         } else {
-            ui.log('DEL', `[${state.roomName}] Incorrect delete password.`, 'warn');
+            mediaObject = findFile(imageUrl);
         }
-    });
+
+        if (mediaObject) {
+            fullPath = mediaObject.fullPath;
+        } else {
+            // Fallback strictly scoped to this room's directories and protected against path traversal
+            const dir = state.directories.find(d => imageUrl.startsWith(d.urlPrefix + '/'));
+            if (!dir) {
+                ui.log('DEL', `[${state.roomName}] Invalid or cross-room URL: ${imageUrl}`, 'error');
+                return;
+            }
+            let decodedName;
+            try {
+                decodedName = decodeURIComponent(path.basename(imageUrl));
+            } catch (e) {
+                ui.log('DEL', `[${state.roomName}] Malformed URL: ${imageUrl}`, 'error');
+                return;
+            }
+            const resolvedDir = path.resolve(dir.path);
+            const candidatePath = path.resolve(resolvedDir, decodedName);
+            if (!candidatePath.startsWith(resolvedDir + path.sep)) {
+                ui.log('DEL', `[${state.roomName}] Path traversal blocked: ${imageUrl}`, 'error');
+                return;
+            }
+            fullPath = candidatePath;
+        }
+
+        fs.unlink(fullPath, (err) => {
+            if (err) {
+                ui.log('DEL', `Error deleting file: ${err.message}`, 'error');
+                return;
+            }
+            ui.log('DEL', `Deleted permanently: ${path.basename(fullPath)}`, 'warn');
+
+            // Remove from all lists
+            state.unplayedPhotos = state.unplayedPhotos.filter(f => f.fullPath !== fullPath);
+            state.playedPhotos = state.playedPhotos.filter(f => f.fullPath !== fullPath);
+            state.unplayedVideoGifs = state.unplayedVideoGifs.filter(f => f.fullPath !== fullPath);
+            state.playedVideoGifs = state.playedVideoGifs.filter(f => f.fullPath !== fullPath);
+
+            // Remove from shown files cache
+            const shownKey = getShownKey(state, fullPath);
+            if (state.shownFiles.has(shownKey)) {
+                state.shownFiles.delete(shownKey);
+                savePlayedFiles(state); // Save the removal
+            }
+
+            // Update total count
+            state.totalFiles = state.unplayedPhotos.length + state.playedPhotos.length + state.unplayedVideoGifs.length + state.playedVideoGifs.length;
+            state.totalPhotos = state.unplayedPhotos.length + state.playedPhotos.length;
+            state.totalVideoGifs = state.unplayedVideoGifs.length + state.playedVideoGifs.length;
+
+            if (loginBgState.currentMedia && loginBgState.currentMedia.sourcePath === fullPath) {
+                refreshLoginBg();
+            }
+
+            upscaler.evictByPath(fullPath);
+
+            if (wasCurrent) {
+                ui.log(state.roomTag, 'Current media deleted. Advancing to next.');
+                playNextMedia(state);
+            } else {
+                ui.render();
+            }
+        });
+    }
+
+    socket.on('delete_media', (data) => handleDeleteMedia(socket, data));
 
     socket.on('set_duration', (newMs) => {
         if (!socket.state) return;
